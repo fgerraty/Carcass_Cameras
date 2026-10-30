@@ -35,10 +35,10 @@ competition_over_time <- carcass_camera_data %>%
   filter(n_photos > 100)
 
 
-#Linear mixed effects model
+#Generalized linear mixed effects model
 comp_glmer <- glmmTMB(n_competitive_interactions ~ carcass_age +
                       offset(log(n_photos)) + (1 | ccam_num),
-                      family = nbinom1, data = competition_over_time)
+                      family = nbinom2, data = competition_over_time)
 summary(comp_glmer)
 
 

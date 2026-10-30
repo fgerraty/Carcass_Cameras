@@ -100,7 +100,7 @@ activity_plot_clade <- ggplot(data = activity_df,
        y = "Number of Scavenging Events")+
   theme(strip.background = element_rect(fill = "transparent"),
         strip.text = element_text(face = "bold", color = "black"),
-       # axis.text = element_text(face = "bold"),
+        panel.border = element_rect(color = "black", fill = NA),
         axis.title = element_text(face = "bold"),
         legend.position = "none")
 activity_plot_clade
