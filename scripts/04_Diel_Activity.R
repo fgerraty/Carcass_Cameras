@@ -5,6 +5,8 @@
 # Script 05: Diel Activity ###############################################
 #-------------------------------------------------------------------------
 
+set.seed(999)
+
 carcass_camera_data <- read_csv("data/processed/carcass_camera_data.csv")
 
 # Apply 10min temporal filter to nighttime detections ####
@@ -178,144 +180,46 @@ ggsave( "output/supplementary_figures/diel_activity_spp.png", activity_plot_spp,
 # Assess TUVU impacts on CORA + UNGU diel activity ####
 #######################################################
 
-cora_activity <- carcass_camera_data |> 
-  filter(event_type == "scavenging") |>   #Remove species interactions
-  filter(!str_detect(file_name, "MT")) |> 
+diel_patterns <- carcass_camera_data |> 
   filter(timelapse == TRUE) |> 
-  bind_rows(independent_nocturnal) |> 
+  filter(!event_type %in% c("poor image quality", "disturbance", "other")) |>
   group_by(ccam_num, day_num) |> 
-  mutate(tuvu_present = "turkey vulture" %in% species_1) |> 
-  filter(species_1 == "common raven")
+  mutate(n_photos = n_distinct(photo_num),
+         n_tuvu = n_distinct(photo_num[species_1 %in% "turkey vulture" |
+                                         species_2 %in% "turkey vulture"]),
+         tuvu_use = n_tuvu / n_photos,
+         tuvu_threshold = if_else(tuvu_use > .19999, TRUE, FALSE)) |> 
+  ungroup() |> 
+  filter(n_photos>36) |>  #filter for only days w/ >6 hours of monitoring
+  filter(event_type == "scavenging",
+         species_1 %in% c("turkey vulture", "common raven", "gull")) |> 
+  distinct(ccam_num, day_num, photo_num, date_time, species_1, tuvu_threshold) |> 
+  mutate(time_rad = 2 * pi * (hour(date_time) + minute(date_time) / 60) / 24)
 
-  
-cam_days <- carcass_camera_data |>
-  filter(event_type == "scavenging", !str_detect(file_name, "MT"), timelapse == TRUE) |>
-  bind_rows(independent_nocturnal) |>
-  group_by(ccam_num, day_num) |>
-  summarise(tuvu_present = "turkey vulture" %in% species_1, .groups = "drop")
+tuvu <- diel_patterns$time_rad[diel_patterns$species_1 == "turkey vulture"]
 
-# hourly raven presence (adjust hr to your time column)
-raven_hrs <- cora_activity |> ungroup() |>
-  mutate(hr = lubridate::hour(date_time)) |>
-  distinct(ccam_num, day_num, hr) |>
-  mutate(cora = 1L)
+cora_low  <- diel_patterns$time_rad[diel_patterns$species_1 == "common raven" &
+                                   !diel_patterns$tuvu_threshold]
+cora_high <- diel_patterns$time_rad[diel_patterns$species_1 == "common raven" &
+                                      diel_patterns$tuvu_threshold]
+gull_low  <- diel_patterns$time_rad[diel_patterns$species_1 == "gull" &
+                                      !diel_patterns$tuvu_threshold]
+gull_high <- diel_patterns$time_rad[diel_patterns$species_1 == "gull" &
+                                      diel_patterns$tuvu_threshold]
 
-dat <- cam_days |>
-  tidyr::expand_grid(hr = 0:23) |>
-  left_join(raven_hrs, by = c("ccam_num", "day_num", "hr")) |>
-  mutate(cora = tidyr::replace_na(cora, 0L),
-         tuvu = factor(tuvu_present, levels = c(FALSE, TRUE), ordered = TRUE),
-         ccam_num = factor(ccam_num),
-         cam_day = interaction(ccam_num, day_num))
-
-m <- bam(cora ~ tuvu + s(hr, bs = "cc", k = 8) + s(hr, by = tuvu, bs = "cc", k = 8) +
-           s(day_num, k = 5) +               # carcass age
-           s(ccam_num, bs = "re") + s(cam_day, bs = "re"),
-         family = binomial, data = dat, knots = list(hr = c(0, 24)),
-         discrete = TRUE)
-summary(m)
+length(cora_low); length(cora_high); length(gull_low); length(gull_high)
 
 
-library(gratia)
+overlapPlot(tuvu, cora_low, xcenter = "noon", main = "Raven, low TUVU use")
+overlapEst(tuvu, cora_low, type = "Dhat4")
+overlapPlot(tuvu, cora_high, xcenter = "noon", main = "Raven, high TUVU use")
+overlapEst(tuvu, cora_high, type = "Dhat4")
+overlapEst(cora_low, cora_high, type = "Dhat4")
 
-# 1. Predicted diel curves (population level, random effects excluded)
-newd <- expand_grid(
-  hr   = seq(0, 24, length.out = 100),
-  tuvu = factor(c(FALSE, TRUE), levels = c(FALSE, TRUE), ordered = TRUE)
-) |>
-  mutate(day_num  = median(dat$day_num),
-         ccam_num = dat$ccam_num[1],   # placeholder, ignored via exclude
-         cam_day  = dat$cam_day[1])    # placeholder, ignored via exclude
+# gulls
+overlapPlot(tuvu, gull_low, xcenter = "noon", main = "Gull, low TUVU use")
+overlapEst(tuvu, gull_low, type = "Dhat4")
+overlapPlot(tuvu, gull_high, xcenter = "noon", main = "Gull, high TUVU use")
+overlapEst(tuvu, gull_high, type = "Dhat4")
+overlapEst(gull_low, gull_high, type = "Dhat4")
 
-pr <- predict(m, newd, se.fit = TRUE, type = "link",
-              exclude = c("s(ccam_num)", "s(cam_day)"))
-
-newd |>
-  mutate(fit = pr$fit, se = pr$se.fit,
-         p   = plogis(fit),
-         lwr = plogis(fit - 1.96 * se),
-         upr = plogis(fit + 1.96 * se)) |>
-  ggplot(aes(hr, p, colour = tuvu, fill = tuvu)) +
-  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.2, colour = NA) +
-  geom_line(linewidth = 1) +
-  scale_x_continuous(breaks = seq(0, 24, 6)) +
-  labs(x = "Hour of day", y = "P(raven present | typical camera-day)",
-       colour = "TUVU present", fill = "TUVU present") +
-  theme_classic()
-
-# 2. Difference smooth (TRUE minus FALSE); this is what the p = 0.13 tests
-draw(m, select = "s(hr):tuvuTRUE")
-
-
-
-
-
-
-
-ungu_activity <- carcass_camera_data |> 
-  filter(event_type == "scavenging") |>   #Remove species interactions
-  filter(!str_detect(file_name, "MT")) |> 
-  filter(timelapse == TRUE) |> 
-  bind_rows(independent_nocturnal) |> 
-  group_by(ccam_num, day_num) |> 
-  mutate(tuvu_present = "turkey vulture" %in% species_1) |> 
-  filter(species_1 == "gull")
-
-
-cam_days <- carcass_camera_data |>
-  filter(event_type == "scavenging", !str_detect(file_name, "MT"), timelapse == TRUE) |>
-  bind_rows(independent_nocturnal) |>
-  group_by(ccam_num, day_num) |>
-  summarise(tuvu_present = "turkey vulture" %in% species_1, .groups = "drop")
-
-# hourly ungu presence (adjust hr to your time column)
-ungu_hrs <- ungu_activity |> ungroup() |>
-  mutate(hr = lubridate::hour(date_time)) |>
-  distinct(ccam_num, day_num, hr) |>
-  mutate(ungu = 1L)
-
-dat <- cam_days |>
-  tidyr::expand_grid(hr = 0:23) |>
-  left_join(ungu_hrs, by = c("ccam_num", "day_num", "hr")) |>
-  mutate(ungu = tidyr::replace_na(ungu, 0L),
-         tuvu = factor(tuvu_present, levels = c(FALSE, TRUE), ordered = TRUE),
-         ccam_num = factor(ccam_num),
-         cam_day = interaction(ccam_num, day_num))
-
-m <- bam(ungu ~ tuvu + s(hr, bs = "cc", k = 8) + s(hr, by = tuvu, bs = "cc", k = 8) +
-           s(day_num, k = 5) +               # carcass age
-           s(ccam_num, bs = "re") + s(cam_day, bs = "re"),
-         family = binomial, data = dat, knots = list(hr = c(0, 24)),
-         discrete = TRUE)
-summary(m)
-
-
-library(gratia)
-
-# 1. Predicted diel curves (population level, random effects excluded)
-newd <- expand_grid(
-  hr   = seq(0, 24, length.out = 100),
-  tuvu = factor(c(FALSE, TRUE), levels = c(FALSE, TRUE), ordered = TRUE)
-) |>
-  mutate(day_num  = median(dat$day_num),
-         ccam_num = dat$ccam_num[1],   # placeholder, ignored via exclude
-         cam_day  = dat$cam_day[1])    # placeholder, ignored via exclude
-
-pr <- predict(m, newd, se.fit = TRUE, type = "link",
-              exclude = c("s(ccam_num)", "s(cam_day)"))
-
-newd |>
-  mutate(fit = pr$fit, se = pr$se.fit,
-         p   = plogis(fit),
-         lwr = plogis(fit - 1.96 * se),
-         upr = plogis(fit + 1.96 * se)) |>
-  ggplot(aes(hr, p, colour = tuvu, fill = tuvu)) +
-  geom_ribbon(aes(ymin = lwr, ymax = upr), alpha = 0.2, colour = NA) +
-  geom_line(linewidth = 1) +
-  scale_x_continuous(breaks = seq(0, 24, 6)) +
-  labs(x = "Hour of day", y = "P(raven present | typical camera-day)",
-       colour = "TUVU present", fill = "TUVU present") +
-  theme_classic()
-
-# 2. Difference smooth (TRUE minus FALSE); this is what the p = 0.13 tests
-draw(m, select = "s(hr):tuvuTRUE")

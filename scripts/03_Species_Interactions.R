@@ -41,7 +41,6 @@ comp_glmer <- glmmTMB(n_competitive_interactions ~ carcass_age +
                       family = nbinom2, data = competition_over_time)
 summary(comp_glmer)
 
-
 # Check assumptions with DHARMa package
 comp_glmer_res = simulateResiduals(comp_glmer)
 plot(comp_glmer_res, rank = T)
@@ -87,7 +86,7 @@ competition_over_time_plot <- ggplot(competition_over_time_plot_df,
   scale_x_continuous(breaks = c(1,2,3), labels = c("Fresh", "Moderate", "Old"))+
   scale_color_manual(labels = c("Fresh", "Moderate", "Old"), 
                      values = c("#648FFF","#FFB000", "#DC267F"))+
-  labs(x = "Carcass age", 
+  labs(x = "", 
        y = "Proportion of photos documenting\ncompetitive interactions",
        size = "Number of\nPhotos") +
   guides(color = "none")+
@@ -103,7 +102,51 @@ competition_over_time_plot <- ggplot(competition_over_time_plot_df,
 competition_over_time_plot
 
 ggsave("output/extra_plots/competition_over_time.png", competition_over_time_plot,
-        width = 5, height = 5, units = "in", dpi = 600)
+        width = 5, height = 4, units = "in", dpi = 600)
+
+
+##############################################################################
+# Proportion Intraspecific vs Interspecific Competition ######################
+##############################################################################
+
+prop_competition_over_time <- carcass_camera_data %>% 
+  filter(timelapse == TRUE) %>% 
+  #Group carcass age stages 1 and 2
+  mutate(carcass_age = if_else(carcass_age %in% c(1,2), "1/2", 
+                               as.character(carcass_age)), 
+         #Turn into a factor
+         carcass_age = factor(carcass_age, levels = c("1/2","3","4"))) %>% 
+  filter(event_type == "competition") |> 
+  mutate(type = if_else(species_1 == species_2, 
+                        "Intraspecific", "Interspecific")) |> 
+  group_by(carcass_age, type) |> 
+  summarise(n= n(), .groups = "drop_last") |> 
+  mutate(age_sum = sum(n),
+         prop = n/age_sum) |> 
+  ungroup()
+
+comp_type_plot <- ggplot(prop_competition_over_time, aes(x=carcass_age, y=prop, fill=type))+
+  geom_bar(stat="identity")+
+  scale_x_discrete(labels = c("Fresh", "Moderate", "Old"))+
+  scale_y_continuous(breaks = c(0,.5,1))+
+  scale_fill_manual(values = c("grey70", "grey30"))+
+  labs(x = "Carcass age", 
+       y = "Proportion of\ncompetitive interactions",
+       fill = "Competition type")+
+  theme_few() +
+  theme(axis.text.x = element_text(face = "bold"),
+        axis.text.y = element_text(face = "bold"),
+        panel.border = element_rect(linewidth = 2),
+        axis.title = element_text(face = "bold"),
+        legend.position = "bottom",
+        legend.box.spacing = unit(2, "pt"),     # gap between x-axis title and legend
+        legend.margin = margin(4, 6, 4, 6))
+
+comp_type_plot
+
+
+ggsave("output/extra_plots/comp_type_plot.png", comp_type_plot,
+       width = 5, height = 3, units = "in", dpi = 600)
 
 ################################################################################
 # Focal Competitive Interactions: Vultures, Ravens, Gulls ######################
@@ -140,13 +183,11 @@ interaction_events <- combined %>%
   summarise(
     feeding_A = any(species_A %in% feeding_species),
     feeding_B = any(species_B %in% feeding_species),
-    .groups = "drop"
-  )
+    .groups = "drop")
 
 
 interaction_results <- interaction_events %>% 
-  mutate(
-    outcome = case_when(
+  mutate(outcome = case_when(
       feeding_A & !feeding_B ~ paste0(species_A, "_wins"),
       feeding_B & !feeding_A ~ paste0(species_B, "_wins"),
       feeding_A & feeding_B  ~ "both_feeding"))
@@ -154,13 +195,9 @@ interaction_results <- interaction_events %>%
 
 results_table <- interaction_results %>% 
   group_by(keyword, outcome) %>% 
-  summarise(
-    n = n(),
-    .groups = "drop_last"
-  ) %>% 
-  mutate(
-    prop = n / sum(n)
-  ) %>% 
+  summarise(n = n(),
+            .groups = "drop_last") %>% 
+  mutate(prop = n / sum(n)) %>% 
   ungroup()
 
 print(results_table)
@@ -174,25 +211,20 @@ diverging <- results_table %>%
   mutate(
     right_sp = case_when(
       str_detect(keyword, "turkey vulture") ~ "turkey vulture",
-      keyword == "common raven-gull"        ~ "common raven"
-    ),
+      keyword == "common raven-gull"        ~ "common raven"),
     left_sp = case_when(
       keyword == "turkey vulture-gull"         ~ "gull",
       keyword == "turkey vulture-common raven" ~ "common raven",
-      keyword == "common raven-gull"           ~ "gull"
-    ),
+      keyword == "common raven-gull"           ~ "gull"),
     direction = case_when(
       outcome == "both_feeding"                     ~ "neutral",
       str_detect(outcome, paste0(right_sp, "_wins")) ~ "positive",
-      TRUE                                           ~ "negative"
-    )
-  ) %>%
+      TRUE                                           ~ "negative")) %>%
   bind_rows(
     filter(., outcome == "both_feeding") %>%
       mutate(prop = prop / 2, outcome = "both_feeding_neg", direction = "negative"),
     filter(., outcome == "both_feeding") %>%
-      mutate(prop = prop / 2, outcome = "both_feeding_pos", direction = "positive")
-  ) %>%
+      mutate(prop = prop / 2, outcome = "both_feeding_pos", direction = "positive")) %>%
   filter(outcome != "both_feeding") %>%
   mutate(
     prop_signed = if_else(direction == "negative", -prop, prop),
@@ -267,5 +299,5 @@ competitive_interactions_plot <- ggplot(diverging, aes(x = prop_signed,
 competitive_interactions_plot
 
 ggsave("output/extra_plots/competitive_interactions.png", 
-       width = 5, height = 5, units = "in", dpi = 600)
+       width = 5, height = 6.5, units = "in", dpi = 600)
 
