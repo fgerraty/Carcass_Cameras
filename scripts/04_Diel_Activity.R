@@ -52,7 +52,12 @@ diel_activity_clade <- carcass_camera_data |>
   filter(timelapse == TRUE) |> 
   bind_rows(independent_nocturnal) |> 
   filter(!species_1 == "northern elephant seal") |> 
-  mutate(hour = hour(date_time)) |> 
+  #Convert to solar time and extract hour
+  mutate(date_time = force_tz(date_time, "America/Los_Angeles"),
+         solartime = solartime(date_time, lat = 37.11, lon = -122.33,
+                               tz = if_else(dst(date_time), -7, -8))$solar,
+         hour = floor(solartime * 24 / (2 * pi))) |> 
+  #Append clade to spp
   mutate(clade = case_when(
     species_1 %in% c("brush rabbit", "coyote", "deer mouse", "gray fox",
                      "mule deer", "rodent", "virginia opossum", "woodrat") ~ "mammal",
@@ -100,10 +105,11 @@ activity_plot_clade <- ggplot(data = activity_df,
   scale_color_manual(values = c("#9E7502", "#1A3E6B"))+
   labs(x = "", 
        y = "Number of Scavenging Events")+
-  theme(strip.background = element_rect(fill = "transparent"),
-        strip.text = element_text(face = "bold", color = "black"),
-        panel.border = element_rect(color = "black", fill = NA),
+  theme(panel.border = element_rect(colour = "grey30", linewidth = 1.2),
+        strip.background = element_rect(colour = "grey30",fill=NA, linewidth = 1.2),
+        strip.text = element_text(face = "bold"),
         axis.title = element_text(face = "bold"),
+        axis.text = element_text(face = "bold", colour = "grey30"),
         legend.position = "none")
 activity_plot_clade
 
@@ -122,7 +128,11 @@ diel_activity_spp <- carcass_camera_data |>
   filter(timelapse == TRUE) |> 
   bind_rows(independent_nocturnal) |> 
   filter(!species_1 == "northern elephant seal") |> 
-  mutate(hour = hour(date_time)) |> 
+  #Convert to solar time and extract hour
+  mutate(date_time = force_tz(date_time, "America/Los_Angeles"),
+         solartime = solartime(date_time, lat = 37.11, lon = -122.33,
+                               tz = if_else(dst(date_time), -7, -8))$solar,
+         hour = floor(solartime * 24 / (2 * pi))) |> 
   group_by(species_1, hour) |> 
   summarize(freq = n(), .groups = "drop")
 
@@ -173,7 +183,7 @@ activity_plot_spp <- ggplot(data = activity_df2,
 activity_plot_spp
 
 ggsave( "output/supplementary_figures/diel_activity_spp.png", activity_plot_spp,
-       width = 8.5, height = 10, units = "in", dpi = 600)
+       width = 9, height = 10, units = "in", dpi = 600)
 
 
 #######################################################
@@ -188,38 +198,122 @@ diel_patterns <- carcass_camera_data |>
          n_tuvu = n_distinct(photo_num[species_1 %in% "turkey vulture" |
                                          species_2 %in% "turkey vulture"]),
          tuvu_use = n_tuvu / n_photos,
-         tuvu_threshold = if_else(tuvu_use > .19999, TRUE, FALSE)) |> 
+         tuvu_threshold = if_else(tuvu_use > .19999, TRUE, FALSE),
+         date_time = force_tz(date_time, "America/Los_Angeles")) |> 
   ungroup() |> 
   filter(n_photos>36) |>  #filter for only days w/ >6 hours of monitoring
   filter(event_type == "scavenging",
          species_1 %in% c("turkey vulture", "common raven", "gull")) |> 
   distinct(ccam_num, day_num, photo_num, date_time, species_1, tuvu_threshold) |> 
-  mutate(time_rad = 2 * pi * (hour(date_time) + minute(date_time) / 60) / 24)
-
-tuvu <- diel_patterns$time_rad[diel_patterns$species_1 == "turkey vulture"]
-
-cora_low  <- diel_patterns$time_rad[diel_patterns$species_1 == "common raven" &
-                                   !diel_patterns$tuvu_threshold]
-cora_high <- diel_patterns$time_rad[diel_patterns$species_1 == "common raven" &
-                                      diel_patterns$tuvu_threshold]
-gull_low  <- diel_patterns$time_rad[diel_patterns$species_1 == "gull" &
-                                      !diel_patterns$tuvu_threshold]
-gull_high <- diel_patterns$time_rad[diel_patterns$species_1 == "gull" &
-                                      diel_patterns$tuvu_threshold]
-
-length(cora_low); length(cora_high); length(gull_low); length(gull_high)
+  mutate(time_rad = 2 * pi * (hour(date_time) + minute(date_time) / 60) / 24,
+         utc_offset = if_else(dst(date_time), -7, -8),
+         solartime = solartime(date_time, lat = 37.11, lon = -122.33,
+                           tz = utc_offset)$solar)
 
 
-overlapPlot(tuvu, cora_low, xcenter = "noon", main = "Raven, low TUVU use")
-overlapEst(tuvu, cora_low, type = "Dhat4")
-overlapPlot(tuvu, cora_high, xcenter = "noon", main = "Raven, high TUVU use")
-overlapEst(tuvu, cora_high, type = "Dhat4")
-overlapEst(cora_low, cora_high, type = "Dhat4")
 
-# gulls
-overlapPlot(tuvu, gull_low, xcenter = "noon", main = "Gull, low TUVU use")
-overlapEst(tuvu, gull_low, type = "Dhat4")
-overlapPlot(tuvu, gull_high, xcenter = "noon", main = "Gull, high TUVU use")
-overlapEst(tuvu, gull_high, type = "Dhat4")
-overlapEst(gull_low, gull_high, type = "Dhat4")
 
+#How many days above/below threshold?
+table((diel_patterns |> 
+        select(ccam_num, day_num, tuvu_threshold) |> 
+        unique())$tuvu_threshold)
+
+count(diel_patterns, species_1, tuvu_threshold)
+
+
+# Overlap with vultures, carcass-level bootstrap
+delta <- function(df, sp, high, type) {
+  a <- df$solartime[df$species_1 == sp & df$tuvu_threshold == high]
+  b <- df$solartime[df$species_1 == "turkey vulture" & df$tuvu_threshold == high]
+  if (min(length(a), length(b)) < 2) return(NA_real_)
+  unname(overlapEst(a, b, type = type))
+}
+
+compare_overlap <- function(sp, n_boot = 10000) {
+  n <- diel_patterns |> 
+    filter(species_1 %in% c(sp, "turkey vulture")) |> 
+    count(species_1, tuvu_threshold)
+  type <- if (min(n$n) < 75) "Dhat1" else "Dhat4"
+  ids <- unique(diel_patterns$ccam_num)
+  
+  boot_diff <- replicate(n_boot, {
+    b <- tibble(ccam_num = sample(ids, replace = TRUE)) |> 
+      left_join(diel_patterns, by = "ccam_num", relationship = "many-to-many")
+    delta(b, sp, TRUE, type) - delta(b, sp, FALSE, type)
+  })
+  
+  tibble(species_1 = sp,
+         high = delta(diel_patterns, sp, TRUE, type),
+         low = delta(diel_patterns, sp, FALSE, type),
+         diff = high - low,
+         lwr = quantile(boot_diff, 0.025, na.rm = TRUE),
+         upr = quantile(boot_diff, 0.975, na.rm = TRUE))
+}
+
+
+results <- bind_rows(compare_overlap("gull"), compare_overlap("common raven"))
+results
+
+
+# Plot
+
+grid <- seq(0, 2 * pi, length.out = 512)
+
+dens <- diel_patterns |> 
+  group_by(species_1, tuvu_threshold) |> 
+  reframe(hour = grid * 24 / (2 * pi),
+          density = densityFit(solartime, grid,
+                               getBandWidth(solartime, kmax = 3)) * 2 * pi / 24)
+
+ggplot(dens, aes(hour, density, colour = tuvu_threshold)) +
+  geom_line(linewidth = 1) +
+  facet_wrap(~species_1, ncol = 1) +
+  scale_x_continuous(breaks = seq(0, 24, 4)) +
+  labs(x = "Solar time (h)", y = "Density", colour = "High vulture activity") +
+  theme_classic()
+
+
+
+labs_act <- c(`FALSE` = "Low vulture activity", `TRUE` = "High vulture activity")
+
+subs <- dens |> filter(species_1 != "turkey vulture")
+tuvu <- dens |> filter(species_1 == "turkey vulture") |> select(-species_1)
+
+delta_labs <- results |> 
+  select(species_1, high, low) |> 
+  pivot_longer(c(high, low), names_to = "level", values_to = "d") |> 
+  mutate(tuvu_threshold = level == "high",
+         label = sprintf("∆ = %.2f", d))
+
+sp_cols <- c("turkey vulture" = "#d95f02",
+             "common raven"   = "#1b9e77",
+             "gull"           = "#7570b3")
+
+competition_shift_plot <- ggplot(subs, aes(hour, density)) +
+  geom_area(data = tuvu,
+            aes(fill = "turkey vulture", colour = "turkey vulture"),
+            alpha = 0.3, linewidth = 1) +
+  geom_area(aes(fill = species_1, colour = species_1),
+            alpha = 0.3, linewidth = 1, position = "identity") +
+  geom_text(data = delta_labs, aes(x = 0.5, y = Inf, label = label),
+            hjust = 0, vjust = 2, size = 3.5) +
+  facet_grid(species_1 ~ tuvu_threshold,
+             labeller = labeller(tuvu_threshold = labs_act,
+                                 species_1 = str_to_sentence)) +
+  scale_fill_manual(values = sp_cols, labels = str_to_sentence) +
+  scale_colour_manual(values = sp_cols, labels = str_to_sentence) +
+  scale_x_continuous(breaks = seq(0, 24, 4)) +
+  labs(x = "Solar time (h)", y = "Density", fill = NULL, colour = NULL) +
+  theme_bw(base_size = 12) +
+  theme(panel.grid = element_blank(),
+        panel.border = element_rect(colour = "grey30", linewidth = 1.2),
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        axis.title = element_text(face = "bold"),
+        axis.text = element_text(face = "bold", colour = "grey30"),
+        legend.box.spacing = unit(2, "pt"),     # gap between x-axis title and legend
+        legend.position = "bottom")
+competition_shift_plot
+
+ggsave("output/extra_plots/competition_shift_plot.png", competition_shift_plot,
+       width = 5.7, height = 4, units = "in", dpi = 600)

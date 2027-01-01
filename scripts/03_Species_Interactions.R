@@ -126,10 +126,10 @@ prop_competition_over_time <- carcass_camera_data %>%
   ungroup()
 
 comp_type_plot <- ggplot(prop_competition_over_time, aes(x=carcass_age, y=prop, fill=type))+
-  geom_bar(stat="identity")+
+  geom_bar(stat="identity", color = "grey30")+
   scale_x_discrete(labels = c("Fresh", "Moderate", "Old"))+
   scale_y_continuous(breaks = c(0,.5,1))+
-  scale_fill_manual(values = c("grey70", "grey30"))+
+  scale_fill_manual(values = c("white", "grey30"))+
   labs(x = "Carcass age", 
        y = "Proportion of\ncompetitive interactions",
        fill = "Competition type")+
@@ -264,18 +264,18 @@ competitive_interactions_plot <- ggplot(diverging, aes(x = prop_signed,
   geom_vline(xintercept = 0, linewidth = 0.9, color = "grey20") +
   geom_text(data = side_labels,
             aes(x =  0.81, y = keyword, label = str_to_title(right_sp)),
-            hjust = 0, size = 3.2, fontface = "italic", color = "grey30",
+            hjust = 0, size = 3.2, fontface = "bold.italic", color = "grey30",
             vjust = 3, inherit.aes = FALSE) +
   geom_text(data = side_labels,
             aes(x = -0.56, y = keyword, label = str_to_title(left_sp)),
-            hjust = 1, size = 3.2, fontface = "italic", color = "grey30",
+            hjust = 1, size = 3.2, fontface = "bold.italic", color = "grey30",
             vjust = 3, inherit.aes = FALSE) +
   geom_text(aes(label = n_label),
             position = position_stack(vjust = 0.5, reverse = TRUE),
             size = 3, color = "white", fontface = "bold", na.rm = TRUE)+
   scale_x_continuous(
     labels   = ~ scales::percent(abs(.x), accuracy = 1),
-    limits   = c(-1, 1.3),
+    limits   = c(-1.05, 1.3),
     breaks   = seq(-0.5, 0.75, 0.25),
     expand   = c(0, 0)) +
   scale_fill_manual(
