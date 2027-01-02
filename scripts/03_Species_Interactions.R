@@ -109,8 +109,8 @@ ggsave("output/extra_plots/competition_over_time.png", competition_over_time_plo
 # Proportion Intraspecific vs Interspecific Competition ######################
 ##############################################################################
 
-prop_competition_over_time <- carcass_camera_data %>% 
-  filter(timelapse == TRUE) %>% 
+prop_competition_over_time <- competitive_interactions %>% 
+  #filter(timelapse == TRUE) %>% 
   #Group carcass age stages 1 and 2
   mutate(carcass_age = if_else(carcass_age %in% c(1,2), "1/2", 
                                as.character(carcass_age)), 
