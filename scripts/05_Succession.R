@@ -5,16 +5,8 @@
 # Script 04: Succession ##################################################
 #-------------------------------------------------------------------------
 
-deployment_metadata_lookup <- read_csv("data/raw/deployments.csv") |> 
-  mutate(ccam_num = as.numeric(str_extract(carcass_id, "\\d+")),
-         deploy_date_parsed = dmy(deploy_date),
-         year = year(deploy_date_parsed)) |> 
-  select(ccam_num, beach, year, carcass_length) |> 
-  unique()
-  
 scavenging_assemblage_rates <- read_csv("data/processed/scavenging_assemblage_rates.csv") |>
   mutate(carcass_age = factor(carcass_age)) |> 
-  left_join(deployment_metadata_lookup, by = join_by(ccam_num)) |> 
   mutate(insectivorous_bird = killdeer+savannah_sparrow+song_sparrow+
                                   white_crowned_sparrow+european_starling+ 
                                   semipalmated_plover+black_phoebe)
@@ -28,6 +20,8 @@ scavenging_assemblage_counts <- read_csv("data/processed/scavenging_assemblage_c
 # Assess succession using PERMANOVA ####
 ########################################
 
+# All Carcasses ####
+
 set.seed(999)
 
 scav_assemblage <- scavenging_assemblage_rates |> 
@@ -35,47 +29,46 @@ scav_assemblage <- scavenging_assemblage_rates |>
 
 predictors <- scavenging_assemblage_rates |> 
   select(1:2) |> 
-  left_join(deployment_metadata_lookup, by = join_by(ccam_num)) |> 
-  mutate(year = factor(year),
-         carcass_age = factor(carcass_age),
-         carcass_length = as.numeric(carcass_length),
-         ccam_num = factor(ccam_num))
+  mutate(ccam_num = factor(ccam_num))
 
 #Generate bray-curtis dissimilarity matrix
 distance_matrix <- vegdist(scav_assemblage, method = "bray")
-dist_mat_full <- as.matrix(distance_matrix)
 
 #Betadisper assessment
-disp_beach <- betadisper(distance_matrix, predictors$beach)
-disp_year <- betadisper(distance_matrix, predictors$year)
-disp_length <- betadisper(distance_matrix, predictors$carcass_length)
 disp_age  <- betadisper(distance_matrix, predictors$carcass_age)
-
-# permutation test 
-permutest(disp_beach, permutations = 9999)
-permutest(disp_year, permutations = 9999)
-permutest(disp_length, permutations = 9999)
 permutest(disp_age, permutations = 9999)
 
-#Simple succession model
+#Succession model
 m1 <- adonis2(distance_matrix ~ carcass_age, data = predictors,
               permutations = 9999, by = "terms",
               strata = predictors$ccam_num)
 m1
 
-#Full model
-m2 <- adonis2(distance_matrix ~ carcass_age + beach + year + carcass_length, 
-              data = predictors,
-              permutations = 9999, by = "terms",
-              strata = predictors$ccam_num)
-m2
+
+
+# Only repeatedly-observed carcasses ####
+
+multi <- predictors |> 
+  mutate(row = row_number()) |> 
+  group_by(ccam_num) |> 
+  filter(n_distinct(carcass_age) > 1) |> 
+  ungroup()
+
+n_distinct(multi$ccam_num) # number repeatedly observed carcasses
+nrow(multi) # number of unique carcass-stage combos
+
+adonis2(vegdist(scav_assemblage[multi$row, ], method = "bray") ~ carcass_age,
+        data = multi, permutations = 9999, by = "terms",
+        strata = multi$ccam_num)
+
 
 
 ##########################
 # Visualize with NMDS ####
 ##########################
 
-nMDS <- metaMDS(scav_assemblage, k=2, trymax = 1000, maxit = 10000)
+nMDS <- metaMDS(scav_assemblage, k=2, trymax = 1000, maxit = 10000,
+                distance = "bray", autotransform = FALSE)
 
 #Check stress
 nMDS$stress
@@ -89,8 +82,10 @@ nMDS_coords <- cbind(predictors, nMDS_coords)
 nmds_carcass_age <- ggplot(data = nMDS_coords, aes(x = MDS1, y = MDS2, 
                                                color = carcass_age)) +
   geom_point(size = 4, shape=16, alpha=.85) +
+  annotate("text", x = 2.2, y = 1.9, hjust = 0, size = 4,
+           label = sprintf("Stress = %.2f", nMDS$stress))+
   scale_color_manual(labels = c("Fresh", "Moderate", "Old"), 
-                     values = c("#dc267f","#648fff", "#ffb000"))+
+                     values = c("#648fff", "#ffb000", "#dc267f"))+
   labs(x="NMDS1", y="NMDS2", color = "Carcass Age")+
   coord_cartesian(xlim = c(-2, 5))+
   theme_few()+
@@ -104,61 +99,6 @@ nmds_carcass_age
   
 ggsave("output/Figure_5.png", nmds_carcass_age, 
        width = 6, height = 5, units = "in", dpi = 600)
-
-
-nmds_beach <- ggplot(data=nMDS_coords, aes(x=MDS1, y=MDS2, color = beach))+
-  geom_point(size = 4, shape=16, alpha=.85) +
-  scale_color_manual(labels = c("North Point", "South Point"), 
-                     values = c("orange","#648fff"))+
-  labs(x="NMDS1", y="NMDS2", color = "Beach")+
-  coord_cartesian(xlim = c(-2, 5))+
-  theme_few()+
-  theme(panel.border = element_rect(color = "black", linewidth = 2),
-        axis.title = element_text(face = "bold"),
-        legend.title = element_text(face = "bold"),
-        legend.background = element_rect(color = "black", linewidth = 1),
-        legend.position = "inside", 
-        legend.position.inside = (c(.88, .885)))
-nmds_beach
-
-ggsave("output/extra_plots/nmds_beach.png", nmds_beach, 
-       width = 6, height = 5, units = "in", dpi = 600)
-
-nmds_length <- ggplot(data=nMDS_coords, aes(x=MDS1, y=MDS2, color = carcass_length))+
-  geom_point(size = 4, shape=16, alpha=.85) +
-  scale_color_viridis()+
-  labs(x="NMDS1", y="NMDS2", color = "Carcass length")+
-  coord_cartesian(xlim = c(-2, 5))+
-  theme_few()+
-  theme(panel.border = element_rect(color = "black", linewidth = 2),
-        axis.title = element_text(face = "bold"),
-        legend.title = element_text(face = "bold"),
-        legend.background = element_rect(color = "black", linewidth = 1),
-        legend.position = "inside", 
-        legend.position.inside = (c(.75, .805)))
-nmds_length
-
-ggsave("output/extra_plots/nmds_length.png", nmds_length, 
-       width = 6, height = 5, units = "in", dpi = 600)
-
-nmds_year <- ggplot(data=nMDS_coords, aes(x=MDS1, y=MDS2, color = year))+
-  geom_point(size = 4, shape=16, alpha=.85) +
-  scale_color_manual(values = c("#00a6ed","#f6511d", "#ffb400"))+
-  labs(x="NMDS1", y="NMDS2", color = "Year")+
-  coord_cartesian(xlim = c(-2, 5))+
-  theme_few()+
-  theme(panel.border = element_rect(color = "black", linewidth = 2),
-        axis.title = element_text(face = "bold"),
-        legend.title = element_text(face = "bold"),
-        legend.background = element_rect(color = "black", linewidth = 1),
-        legend.position = "inside", 
-        legend.position.inside = (c(.915, .858)))
-nmds_year
-
-ggsave("output/extra_plots/nmds_year.png", nmds_year, 
-       width = 6, height = 5, units = "in", dpi = 600)
-
-
 
 ###########################################
 # Individual glmms for primary taxa #######
@@ -422,7 +362,7 @@ insectivore_plot <- ggplot(single_taxa_succession_plot_df,
     scale_color_manual(labels = c("Fresh", "Moderate", "Old"), 
                        values = c("#648FFF","#FFB000", "#DC267F"))+
     labs(x = "Carcass age", 
-         y = "Number of insectivorous birds scavenging per photo", 
+         y = "Number of insectivorous birds foraging per photo", 
          size = "Number of\nPhotos") +
     guides(color = "none")+
     theme_few() +
